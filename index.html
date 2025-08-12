@@ -23,16 +23,17 @@
         background-color: rgba(255,255,255,0.1);
         padding: 20px;
         border-radius: 10px;
-        width: 400px;
+        width: 720px;
     }
-    input, button {
+    input, button, select {
         padding: 8px 12px;
         border: none;
         border-radius: 5px;
         font-size: 14px;
     }
     input[type="file"],
-    input[type="number"] {
+    input[type="number"],
+    select {
         background-color: white;
         color: black;
     }
@@ -60,6 +61,15 @@
         max-height: 200px;
         font-size: 14px;
     }
+    .slider-container {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+    }
+    .slider-container label {
+        font-size: 12px;
+    }
 </style>
 </head>
 <body>
@@ -68,6 +78,25 @@
 
     <input type="file" id="pdfInput" accept="application/pdf">
     <label>Página: <input type="number" id="paginaEscolhida" min="1" value="1"></label>
+
+    <label>Voz:
+        <select id="vozSelect"></select>
+    </label>
+
+    <div class="slider-container">
+        <label>Velocidade: <span id="rateValue">1</span></label>
+        <input type="range" id="rate" min="0.5" max="2" step="0.05" value="1">
+    </div>
+
+    <div class="slider-container">
+        <label>Pitch: <span id="pitchValue">1</span></label>
+        <input type="range" id="pitch" min="0" max="2" step="0.1" value="1">
+    </div>
+
+    <div class="slider-container">
+        <label>Volume: <span id="volumeValue">1</span></label>
+        <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
+    </div>
 
     <button id="previewBtn" disabled>Mostrar Preview</button>
     <div id="preview">Prévia aparecerá aqui...</div>
@@ -84,6 +113,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs
 let pdfDoc = null;
 let utterance = null;
 let textoExtraido = "";
+let voices = [];
 
 document.getElementById('pdfInput').addEventListener('change', async (event) => {
     const file = event.target.files[0];
@@ -98,10 +128,23 @@ document.getElementById('pdfInput').addEventListener('change', async (event) => 
     alert(`PDF carregado! Ele possui ${pdfDoc.numPages} páginas.`);
 });
 
-function getVozPortugues() {
-    const voices = speechSynthesis.getVoices();
-    return voices.find(voice => voice.lang === "pt-BR") || voices[0];
+function popularListaVozes() {
+    voices = speechSynthesis.getVoices();
+    const vozSelect = document.getElementById('vozSelect');
+    vozSelect.innerHTML = "";
+
+    voices.forEach((voice, i) => {
+        const option = document.createElement('option');
+        option.value = i;
+        option.textContent = `${voice.name} (${voice.lang})${voice.default ? " [Padrão]" : ""}`;
+        vozSelect.appendChild(option);
+    });
+
+    const defaultIndex = voices.findIndex(v => v.lang === "pt-BR") || 0;
+    vozSelect.value = defaultIndex;
 }
+
+speechSynthesis.onvoiceschanged = popularListaVozes;
 
 async function extrairTextoPagina(pagina) {
     if (!pdfDoc || pagina < 1 || pagina > pdfDoc.numPages) {
@@ -111,12 +154,10 @@ async function extrairTextoPagina(pagina) {
     const page = await pdfDoc.getPage(pagina);
     const content = await page.getTextContent({ includeMarkedContent: true });
 
-    const apenasTexto = content.items
+    return content.items
         .filter(item => item.type !== "object" && item.str)
         .map(item => item.str)
         .join(" ");
-
-    return apenasTexto;
 }
 
 document.getElementById('previewBtn').addEventListener('click', async () => {
@@ -129,18 +170,28 @@ document.getElementById('previewBtn').addEventListener('click', async () => {
     document.getElementById('preview').textContent = primeiras20 || "Página vazia.";
 });
 
-async function lerPagina() {
+function lerPagina() {
     const pagina = parseInt(document.getElementById('paginaEscolhida').value);
     if (!textoExtraido) {
-        textoExtraido = await extrairTextoPagina(pagina);
+        extrairTextoPagina(pagina).then(txt => {
+            textoExtraido = txt;
+            iniciarFala();
+        });
+    } else {
+        iniciarFala();
     }
-    
+}
+
+function iniciarFala() {
     speechSynthesis.cancel();
 
     utterance = new SpeechSynthesisUtterance(textoExtraido);
-    utterance.lang = "pt-BR";
-    utterance.voice = getVozPortugues();
-    utterance.rate = 0.85;
+    const vozSelecionada = voices[document.getElementById('vozSelect').value];
+
+    utterance.voice = vozSelecionada;
+    utterance.rate = parseFloat(document.getElementById('rate').value);
+    utterance.pitch = parseFloat(document.getElementById('pitch').value);
+    utterance.volume = parseFloat(document.getElementById('volume').value);
 
     utterance.onend = () => {
         document.getElementById('pauseBtn').disabled = true;
@@ -154,22 +205,30 @@ async function lerPagina() {
 }
 
 document.getElementById('playBtn').addEventListener('click', lerPagina);
-
 document.getElementById('pauseBtn').addEventListener('click', () => {
     speechSynthesis.pause();
     document.getElementById('resumeBtn').disabled = false;
     document.getElementById('pauseBtn').disabled = true;
 });
-
 document.getElementById('resumeBtn').addEventListener('click', () => {
     speechSynthesis.resume();
     document.getElementById('pauseBtn').disabled = false;
     document.getElementById('resumeBtn').disabled = true;
 });
 
-speechSynthesis.onvoiceschanged = () => {
-    console.log("Vozes carregadas:", speechSynthesis.getVoices());
-};
+// Controles dinâmicos
+document.getElementById('rate').addEventListener('input', e => {
+    document.getElementById('rateValue').textContent = e.target.value;
+    if (utterance) utterance.rate = parseFloat(e.target.value);
+});
+document.getElementById('pitch').addEventListener('input', e => {
+    document.getElementById('pitchValue').textContent = e.target.value;
+    if (utterance) utterance.pitch = parseFloat(e.target.value);
+});
+document.getElementById('volume').addEventListener('input', e => {
+    document.getElementById('volumeValue').textContent = e.target.value;
+    if (utterance) utterance.volume = parseFloat(e.target.value);
+});
 </script>
 </body>
 </html>
