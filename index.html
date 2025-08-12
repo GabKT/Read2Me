@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Ler PDF em Voz Alta</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.14.305/pdf.min.js"></script>
+<style>
+    body {
+        background-color: indigo;
+        color: white;
+        font-family: Arial, sans-serif;
+        margin: 0;
+        height: 100vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+    }
+    .container {
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        background-color: rgba(255,255,255,0.1);
+        padding: 20px;
+        border-radius: 10px;
+        width: 400px;
+    }
+    input, button {
+        padding: 8px 12px;
+        border: none;
+        border-radius: 5px;
+        font-size: 14px;
+    }
+    input[type="file"],
+    input[type="number"] {
+        background-color: white;
+        color: black;
+    }
+    button {
+        background-color: white;
+        color: indigo;
+        cursor: pointer;
+        transition: background 0.3s;
+    }
+    button:disabled {
+        background-color: gray;
+        cursor: not-allowed;
+        color: white;
+    }
+    button:hover:enabled {
+        background-color: #ddd;
+    }
+    #preview {
+        background-color: rgba(255,255,255,0.15);
+        padding: 10px;
+        border-radius: 5px;
+        text-align: left;
+        white-space: pre-wrap;
+        overflow-y: auto;
+        max-height: 200px;
+        font-size: 14px;
+    }
+</style>
+</head>
+<body>
+<div class="container">
+    <h1>Leitor de PDF com Voz</h1>
+
+    <input type="file" id="pdfInput" accept="application/pdf">
+    <label>Página: <input type="number" id="paginaEscolhida" min="1" value="1"></label>
+
+    <button id="previewBtn" disabled>Mostrar Preview</button>
+    <div id="preview">Prévia aparecerá aqui...</div>
+
+    <button id="playBtn" disabled>Ler Página</button>
+    <button id="pauseBtn" disabled>Pausar</button>
+    <button id="resumeBtn" disabled>Retomar</button>
+</div>
+
+<script>
+const pdfjsLib = window['pdfjs-dist/build/pdf'];
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.14.305/pdf.worker.min.js';
+
+let pdfDoc = null;
+let utterance = null;
+let textoExtraido = "";
+
+document.getElementById('pdfInput').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    const arrayBuffer = await file.arrayBuffer();
+    pdfDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    
+    document.getElementById('paginaEscolhida').max = pdfDoc.numPages;
+    document.getElementById('playBtn').disabled = false;
+    document.getElementById('previewBtn').disabled = false;
+    alert(`PDF carregado! Ele possui ${pdfDoc.numPages} páginas.`);
+});
+
+function getVozPortugues() {
+    const voices = speechSynthesis.getVoices();
+    return voices.find(voice => voice.lang === "pt-BR") || voices[0];
+}
+
+async function extrairTextoPagina(pagina) {
+    if (!pdfDoc || pagina < 1 || pagina > pdfDoc.numPages) {
+        alert("Página inválida!");
+        return "";
+    }
+    const page = await pdfDoc.getPage(pagina);
+    const content = await page.getTextContent({ includeMarkedContent: true });
+
+    const apenasTexto = content.items
+        .filter(item => item.type !== "object" && item.str)
+        .map(item => item.str)
+        .join(" ");
+
+    return apenasTexto;
+}
+
+document.getElementById('previewBtn').addEventListener('click', async () => {
+    const pagina = parseInt(document.getElementById('paginaEscolhida').value);
+    textoExtraido = await extrairTextoPagina(pagina);
+    
+    const linhas = textoExtraido.split("\n").map(l => l.trim()).filter(l => l.length > 0);
+    const primeiras20 = linhas.slice(0, 20).join("\n");
+    
+    document.getElementById('preview').textContent = primeiras20 || "Página vazia.";
+});
+
+async function lerPagina() {
+    const pagina = parseInt(document.getElementById('paginaEscolhida').value);
+    if (!textoExtraido) {
+        textoExtraido = await extrairTextoPagina(pagina);
+    }
+    
+    speechSynthesis.cancel();
+
+    utterance = new SpeechSynthesisUtterance(textoExtraido);
+    utterance.lang = "pt-BR";
+    utterance.voice = getVozPortugues();
+    utterance.rate = 0.85;
+
+    utterance.onend = () => {
+        document.getElementById('pauseBtn').disabled = true;
+        document.getElementById('resumeBtn').disabled = true;
+    };
+
+    speechSynthesis.speak(utterance);
+
+    document.getElementById('pauseBtn').disabled = false;
+    document.getElementById('resumeBtn').disabled = true;
+}
+
+document.getElementById('playBtn').addEventListener('click', lerPagina);
+
+document.getElementById('pauseBtn').addEventListener('click', () => {
+    speechSynthesis.pause();
+    document.getElementById('resumeBtn').disabled = false;
+    document.getElementById('pauseBtn').disabled = true;
+});
+
+document.getElementById('resumeBtn').addEventListener('click', () => {
+    speechSynthesis.resume();
+    document.getElementById('pauseBtn').disabled = false;
+    document.getElementById('resumeBtn').disabled = true;
+});
+
+speechSynthesis.onvoiceschanged = () => {
+    console.log("Vozes carregadas:", speechSynthesis.getVoices());
+};
+</script>
+</body>
+</html>
